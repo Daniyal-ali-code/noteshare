@@ -1,0 +1,16 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "noteshare-worker",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-11-15",
+	"observability": {
+		"enabled": true
+	},
+	"d1_databases": [
+		{
+			"binding": "noteshare_db",
+			"database_name": "noteshare-db",
+			"database_id": "cd2b87de-59a4-4755-a2c7-687c16994b0d"
+		}
+	]
+}

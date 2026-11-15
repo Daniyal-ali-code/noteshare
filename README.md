@@ -1,0 +1,110 @@
+# NotesShare
+
+A Progressive Web App (PWA) for a single university course batch. Students upload course notes (digital PDFs, photos of handwritten notes, or typed text), browse notes organized by course, and ask an AI questions answered **only** from the uploaded notes.
+
+**Hard constraint: $0/month forever, on free tiers that require no credit card. Every design decision serves this goal.**
+
+- GitHub: https://github.com/Daniyal-ali-code/noteshare
+- Live Worker: not deployed yet
+- Live Pages: not deployed yet
+
+---
+
+## Goals
+
+1. **$0/month, no credit card, forever.** Every component on a permanent free tier.
+2. **Zero-friction identity.** No email, SMS, OTP, or password. Identity = phone (key) + display name (label).
+3. **Shared storage.** Every student sees every note.
+4. **Client-side heavy lifting.** Compression and OCR run in the browser.
+5. **One external API.** The free LLM (Gemini or Groq) is the only outside dependency, and it fails gracefully.
+6. **Multi-course.** Notes organized under courses, never a flat list.
+7. **Works offline.** PWA shell cached; opened notes readable offline.
+
+---
+
+## Stack (all free tier, no credit card)
+
+| Layer | Service | Free-tier limit |
+|---|---|---|
+| Frontend | Cloudflare Pages | 500 builds/month, 20,000 files |
+| Backend | Cloudflare Workers | 100,000 req/day, 10 ms CPU/invocation |
+| Database | Cloudflare D1 | 500 MB/db, 50 subrequests/invocation |
+| Files | Cloudflare R2 | 10 GB/month, egress free |
+| LLM | Gemini **or** Groq | free tier, no card; 10 questions/student/day in-app |
+
+---
+
+## Environment (verified working)
+
+| Thing | Value |
+|---|---|
+| Node | v22.23.1 |
+| Wrangler | 4.162.0 |
+| OS | Fedora (Linux) |
+| Project root | `~/projects/noteshare/` |
+| Worker dir | `~/projects/noteshare/worker/` |
+| Cloudflare auth | GitHub OAuth (logged in) |
+| D1 database | `noteshare-db`, region APAC |
+| D1 database_id | `cd2b87de-59a4-4755-a2c7-687c16994b0d` |
+| D1 binding | **`noteshare_db`** → use `env.noteshare_db` |
+| Local D1 file | `worker/.wrangler/state/v3/d1/` (gitignored) |
+
+**Install quirk:** `npm create cloudflare@latest` failed with `Cannot read properties of null (reading 'edgesOut')`. Fix used: scaffold, then `cd worker && npm install --legacy-peer-deps`. Do not re-run the scaffolder.
+
+---
+
+## Repository layout
+
+`web/` (PWA frontend) does **not** exist yet — created in Phase 2.
+
+---
+
+## D1 schema (already applied locally)
+
+```sql
+CREATE TABLE student (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL UNIQUE,
+    banned BOOLEAN NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL
+);
+
+CREATE TABLE course (
+    id INTEGER PRIMARY KEY,
+    code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    term TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES student(id),
+    created_at TIMESTAMP NOT NULL,
+    UNIQUE(code, term)
+);
+
+CREATE TABLE note (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    student_id INTEGER NOT NULL REFERENCES student(id),
+    uploader_name TEXT NOT NULL,
+    week INTEGER,
+    title TEXT NOT NULL,
+    r2_key TEXT NOT NULL,
+    file_type TEXT NOT NULL,
+    original_size_bytes INTEGER NOT NULL,
+    compressed_size_bytes INTEGER NOT NULL,
+    extracted_text TEXT,
+    ocr_confidence REAL,
+    created_at TIMESTAMP NOT NULL
+);
+
+CREATE INDEX idx_note_course ON note(course_id);
+CREATE INDEX idx_note_student ON note(student_id);
+CREATE INDEX idx_course_code_term ON course(code, term);
+
+CREATE TABLE ask_log (
+    id INTEGER PRIMARY KEY,
+    student_id INTEGER NOT NULL REFERENCES student(id),
+    ip TEXT NOT NULL,
+    asked_at TIMESTAMP NOT NULL
+);
+CREATE INDEX idx_ask_student_day ON ask_log(student_id, asked_at);
+CREATE INDEX idx_ask_ip_day ON ask_log(ip, asked_at);
