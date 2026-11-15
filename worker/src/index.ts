@@ -1,10 +1,17 @@
-import type { Env, Student } from "./auth";
+import { createUploadUrl, createNote, getNote } from "./notes";
+import type { Student } from "./auth";
 import {
   normalizePhone,
   buildSessionCookie,
   clearSessionCookie,
   requireStudent,
 } from "./auth";
+import {
+  listCourses,
+  createCourse,
+  getCourse,
+  listCourseNotes,
+} from "./courses";
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -33,6 +40,34 @@ export default {
         return await handlePatchMe(request, env);
       }
 
+      // ---- Courses ----
+      if (path === "/api/courses" && method === "GET") {
+        return await listCourses(request, env);
+      }
+      if (path === "/api/courses" && method === "POST") {
+        return await createCourse(request, env);
+      }
+      const courseMatch = path.match(/^\/api\/courses\/(\d+)$/);
+      if (courseMatch && method === "GET") {
+        return await getCourse(request, env, Number(courseMatch[1]));
+      }
+      const notesMatch = path.match(/^\/api\/courses\/(\d+)\/notes$/);
+      if (notesMatch && method === "GET") {
+        return await listCourseNotes(request, env, Number(notesMatch[1]));
+      }
+
+      // ---- Notes ----
+      if (path === "/api/notes/upload-url" && method === "POST") {
+        return await createUploadUrl(request, env);
+      }
+      if (path === "/api/notes" && method === "POST") {
+        return await createNote(request, env);
+      }
+      const noteMatch = path.match(/^\/api\/notes\/(\d+)$/);
+      if (noteMatch && method === "GET") {
+        return await getNote(request, env, Number(noteMatch[1]));
+      }
+
       // ---- Fallback ----
       return Response.json({ error: "Not found" }, { status: 404 });
     } catch (err) {
@@ -58,7 +93,10 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
     return Response.json({ error: "Name is required" }, { status: 400 });
   }
   if (!phone || phone.length < 7 || phone.length > 20) {
-    return Response.json({ error: "Valid phone is required" }, { status: 400 });
+    return Response.json(
+      { error: "Valid phone is required" },
+      { status: 400 }
+    );
   }
 
   const now = new Date().toISOString();
@@ -71,9 +109,11 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
   let student: Student;
   if (existing) {
     if (existing.banned) {
-      return Response.json({ error: "You have been blocked" }, { status: 403 });
+      return Response.json(
+        { error: "You have been blocked" },
+        { status: 403 }
+      );
     }
-    // Stored name wins; ignore the name typed on this login.
     student = { id: existing.id, name: existing.name, phone: existing.phone };
   } else {
     const inserted = await env.noteshare_db
@@ -83,7 +123,10 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
       .bind(name, phone, now)
       .first<{ id: number; name: string; phone: string }>();
     if (!inserted) {
-      return Response.json({ error: "Failed to create student" }, { status: 500 });
+      return Response.json(
+        { error: "Failed to create student" },
+        { status: 500 }
+      );
     }
     student = inserted;
   }

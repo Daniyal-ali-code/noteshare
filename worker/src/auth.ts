@@ -1,9 +1,14 @@
 // Authentication: phone + name identity (Policy C), signed session cookie.
 // No email, SMS, OTP, or password anywhere.
 
-export interface Env {
-  noteshare_db: D1Database;
-  SESSION_SECRET: string;
+declare global {
+  interface Env {
+    SESSION_SECRET: string;
+    R2_ACCOUNT_ID: string;
+    R2_ACCESS_KEY_ID: string;
+    R2_SECRET_ACCESS_KEY: string;
+    R2_BUCKET_NAME: string;
+  }
 }
 
 export interface Student {

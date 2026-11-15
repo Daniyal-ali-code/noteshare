@@ -12,5 +12,11 @@
 			"database_name": "noteshare-db",
 			"database_id": "cd2b87de-59a4-4755-a2c7-687c16994b0d"
 		}
+	],
+	"r2_buckets": [
+		{
+			"bucket_name": "noteshare-files",
+			"binding": "noteshare_files"
+		}
 	]
 }

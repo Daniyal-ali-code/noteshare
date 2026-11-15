@@ -36,3 +36,14 @@ CREATE INDEX idx_note_course ON note(course_id);
 CREATE INDEX idx_note_student ON note(student_id);
 CREATE INDEX idx_course_code_term ON course(code, term);
 
+
+CREATE TABLE usage_log (
+    id INTEGER PRIMARY KEY,
+    student_id INTEGER NOT NULL REFERENCES student(id),
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    action TEXT NOT NULL,
+    bytes_added INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL
+);
+CREATE INDEX idx_usage_student_day ON usage_log(student_id, created_at);
+CREATE INDEX idx_usage_course ON usage_log(course_id, created_at);
