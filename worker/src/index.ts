@@ -18,7 +18,8 @@ const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_LIMIT = 10;
 
 function checkLoginRateLimit(request: Request): number | null {
-  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (!ip) return null; // Local development may not provide Cloudflare's trusted client IP.
   const now = Date.now();
   const recent = (loginAttempts.get(ip) || []).filter((time) => now - time < LOGIN_WINDOW_MS);
   if (recent.length >= LOGIN_LIMIT) {
