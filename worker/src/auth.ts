@@ -1,5 +1,5 @@
-// Authentication: phone + name identity (Policy C), signed session cookie.
-// No email, SMS, OTP, or password anywhere.
+// Authentication helpers: signed, expiring session cookies.
+
 
 declare global {
   interface Env {
@@ -18,7 +18,7 @@ export interface Student {
 }
 
 const COOKIE_NAME = "session";
-const COOKIE_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
+const COOKIE_MAX_AGE = 60 * 60 * 24 * 7; // 7 days
 
 // Normalize phone: strip spaces/dashes/parens, keep a leading +.
 export function normalizePhone(raw: string): string {
@@ -40,9 +40,9 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
   );
 }
 
-async function signStudentId(studentId: number, secret: string): Promise<string> {
+async function signSession(studentId: number, expiresAt: number, secret: string): Promise<string> {
   const key = await hmacKey(secret);
-  const data = new TextEncoder().encode(String(studentId));
+  const data = new TextEncoder().encode(`${studentId}.${expiresAt}`);
   const sig = await crypto.subtle.sign("HMAC", key, data);
   return Array.from(new Uint8Array(sig))
     .map((b) => b.toString(16).padStart(2, "0"))
@@ -61,8 +61,9 @@ export async function buildSessionCookie(
   studentId: number,
   secret: string
 ): Promise<string> {
-  const sig = await signStudentId(studentId, secret);
-  const value = `${studentId}.${sig}`;
+  const expiresAt = Math.floor(Date.now() / 1000) + COOKIE_MAX_AGE;
+  const sig = await signSession(studentId, expiresAt, secret);
+  const value = `${studentId}.${expiresAt}.${sig}`;
   return `${COOKIE_NAME}=${value}; HttpOnly; Secure; SameSite=Lax; Max-Age=${COOKIE_MAX_AGE}; Path=/`;
 }
 
@@ -91,13 +92,16 @@ export async function getSessionStudent(
   const cookies = parseCookies(request.headers.get("Cookie"));
   const raw = cookies[COOKIE_NAME];
   if (!raw) return null;
-  const dot = raw.indexOf(".");
-  if (dot === -1) return null;
-  const idStr = raw.slice(0, dot);
-  const sig = raw.slice(dot + 1);
-  const studentId = Number(idStr);
+  const parts = raw.split(".");
+  if (parts.length !== 3) return null;
+  const studentId = Number(parts[0]);
+  const expiresAt = Number(parts[1]);
+  const sig = parts[2];
+  const now = Math.floor(Date.now() / 1000);
   if (!Number.isInteger(studentId) || studentId <= 0) return null;
-  const expected = await signStudentId(studentId, env.SESSION_SECRET);
+  if (!Number.isInteger(expiresAt) || expiresAt <= now || expiresAt > now + COOKIE_MAX_AGE) return null;
+  if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32) return null;
+  const expected = await signSession(studentId, expiresAt, env.SESSION_SECRET);
   if (!safeEqualHex(sig, expected)) return null;
 
   const row = await env.noteshare_db
