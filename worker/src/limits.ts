@@ -6,6 +6,7 @@ export const LIMITS = {
   UPLOADS_PER_COURSE_PER_DAY: 50,
   BYTES_PER_COURSE: 500 * 1024 * 1024,          // 500 MB
   BYTES_PER_BATCH: 2 * 1024 * 1024 * 1024,      // 2 GB
+  MAX_NOTE_BYTES: 20 * 1024 * 1024,               // 20 MB
 };
 
 interface LimitCheck {
