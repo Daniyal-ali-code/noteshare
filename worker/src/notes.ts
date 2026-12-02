@@ -1,6 +1,6 @@
 import type { Student } from "./auth";
 import { requireStudent } from "./auth";
-import { checkUploadLimits, logUpload } from "./limits";
+import { checkUploadLimits, logUpload, LIMITS } from "./limits";
 import { AwsClient } from "aws4fetch";
 
 interface NoteRow {
@@ -50,12 +50,16 @@ export async function createUploadUrl(
   const contentType = typeof body.content_type === "string" ? body.content_type : "";
   const courseId = Number(body.course_id);
   const estimatedBytes = Number(body.estimated_bytes ?? 500 * 1024);
+  const allowedContentTypes = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp", "text/plain"]);
 
   if (!filename || filename.length > 200) {
     return Response.json({ error: "Filename required" }, { status: 400 });
   }
-  if (!contentType) {
-    return Response.json({ error: "content_type required" }, { status: 400 });
+  if (!allowedContentTypes.has(contentType)) {
+    return Response.json({ error: "Unsupported content_type" }, { status: 400 });
+  }
+  if (!Number.isSafeInteger(estimatedBytes) || estimatedBytes <= 0 || estimatedBytes > LIMITS.MAX_NOTE_BYTES) {
+    return Response.json({ error: "File must be between 1 byte and 20 MB" }, { status: 400 });
   }
   if (!Number.isInteger(courseId) || courseId <= 0) {
     return Response.json({ error: "course_id required" }, { status: 400 });
@@ -76,7 +80,7 @@ export async function createUploadUrl(
   }
 
   const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100);
-  const r2Key = `${courseId}/${Date.now()}-${crypto.randomUUID()}-${safeName}`;
+  const r2Key = `${student.id}/${courseId}/${Date.now()}-${crypto.randomUUID()}-${safeName}`;
 
   const client = r2Client(env);
   const url = `${r2Endpoint(env, r2Key)}?X-Amz-Expires=300`;
@@ -85,6 +89,7 @@ export async function createUploadUrl(
     { aws: { signQuery: true } }
   );
 
+  await logUpload(env, student.id, courseId, estimatedBytes);
   return Response.json({ upload_url: signed.url, r2_key: r2Key });
 }
 
@@ -120,16 +125,19 @@ export async function createNote(
     return Response.json({ error: "course_id required" }, { status: 400 });
   }
   if (!r2Key) return Response.json({ error: "r2_key required" }, { status: 400 });
+  if (!r2Key.startsWith(`${student.id}/${courseId}/`) || r2Key.includes("..") || r2Key.includes("\\\\")) {
+    return Response.json({ error: "Upload does not belong to this account and course" }, { status: 403 });
+  }
   if (!title || title.length > 200) {
     return Response.json({ error: "Title required (max 200)" }, { status: 400 });
   }
   if (!["pdf", "image", "text"].includes(fileType)) {
     return Response.json({ error: "file_type must be pdf|image|text" }, { status: 400 });
   }
-  if (!Number.isFinite(originalSize) || originalSize < 0) {
+  if (!Number.isSafeInteger(originalSize) || originalSize < 0) {
     return Response.json({ error: "original_size_bytes required" }, { status: 400 });
   }
-  if (!Number.isFinite(compressedSize) || compressedSize < 0) {
+  if (!Number.isSafeInteger(compressedSize) || compressedSize < 0 || compressedSize > LIMITS.MAX_NOTE_BYTES) {
     return Response.json({ error: "compressed_size_bytes required" }, { status: 400 });
   }
   if (week !== null && (!Number.isInteger(week) || week < 0 || week > 99)) {
@@ -147,9 +155,45 @@ export async function createNote(
     return Response.json({ error: "Course not found" }, { status: 404 });
   }
 
-  // Re-check limits with the real compressed size.
-  const limit = await checkUploadLimits(env, student.id, courseId, compressedSize);
+  const expectedTypes: Record<string, string[]> = {
+    pdf: ["application/pdf"],
+    image: ["image/jpeg", "image/png", "image/webp"],
+    text: ["text/plain"],
+  };
+  const client = r2Client(env);
+  const objectUrl = r2Endpoint(env, r2Key);
+  const signedHead = await client.sign(new Request(objectUrl, { method: "HEAD" }));
+  const head = await fetch(signedHead);
+  if (!head.ok) {
+    return Response.json({ error: "Uploaded object was not found" }, { status: 400 });
+  }
+
+  const actualSize = Number(head.headers.get("content-length"));
+  const actualType = (head.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (!Number.isSafeInteger(actualSize) || actualSize <= 0 || actualSize > LIMITS.MAX_NOTE_BYTES) {
+    const signedDelete = await client.sign(new Request(objectUrl, { method: "DELETE" }));
+    await fetch(signedDelete);
+    return Response.json({ error: "Uploaded file exceeds the 20 MB limit" }, { status: 400 });
+  }
+  if (!expectedTypes[fileType].includes(actualType)) {
+    const signedDelete = await client.sign(new Request(objectUrl, { method: "DELETE" }));
+    await fetch(signedDelete);
+    return Response.json({ error: "Uploaded file content type does not match file_type" }, { status: 400 });
+  }
+
+  const alreadyUsed = await env.noteshare_db
+    .prepare("SELECT id FROM note WHERE r2_key = ?")
+    .bind(r2Key)
+    .first<{ id: number }>();
+  if (alreadyUsed) {
+    return Response.json({ error: "This upload has already been attached to a note" }, { status: 409 });
+  }
+
+  // The object store's HEAD response, not browser metadata, is authoritative.
+  const limit = await checkUploadLimits(env, student.id, courseId, actualSize);
   if (!limit.allowed) {
+    const signedDelete = await client.sign(new Request(objectUrl, { method: "DELETE" }));
+    await fetch(signedDelete);
     return Response.json({ error: limit.reason }, { status: 429 });
   }
 
@@ -172,7 +216,7 @@ export async function createNote(
       r2Key,
       fileType,
       originalSize,
-      compressedSize,
+      actualSize,
       extractedText,
       ocrConfidence,
       now
@@ -182,8 +226,6 @@ export async function createNote(
   if (!inserted) {
     return Response.json({ error: "Failed to save note" }, { status: 500 });
   }
-
-  await logUpload(env, student.id, courseId, compressedSize);
 
   return Response.json(inserted, { status: 201 });
 }
