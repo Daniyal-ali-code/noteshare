@@ -158,7 +158,10 @@ export async function uploadFile(
   }
 
   await env.noteshare_files.put(claims.key, bytes, {
-    httpMetadata: { contentType: claims.content_type },
+    httpMetadata: {
+      contentType: claims.content_type,
+      contentDisposition: "attachment",
+    },
   });
   return Response.json({ ok: true, size: total }, { status: 201 });
 }
