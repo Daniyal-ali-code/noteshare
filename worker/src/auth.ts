@@ -8,6 +8,7 @@ declare global {
     R2_ACCESS_KEY_ID: string;
     R2_SECRET_ACCESS_KEY: string;
     R2_BUCKET_NAME: string;
+    noteshare_files: R2Bucket;
   }
 }
 
