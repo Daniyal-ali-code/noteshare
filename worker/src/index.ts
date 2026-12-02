@@ -13,6 +13,28 @@ import {
   listCourseNotes,
 } from "./courses";
 
+const loginAttempts = new Map<string, number[]>();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_LIMIT = 10;
+
+function checkLoginRateLimit(request: Request): number | null {
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const now = Date.now();
+  const recent = (loginAttempts.get(ip) || []).filter((time) => now - time < LOGIN_WINDOW_MS);
+  if (recent.length >= LOGIN_LIMIT) {
+    loginAttempts.set(ip, recent);
+    return Math.max(1, Math.ceil((recent[0] + LOGIN_WINDOW_MS - now) / 1000));
+  }
+  recent.push(now);
+  loginAttempts.set(ip, recent);
+  if (loginAttempts.size > 5000) {
+    for (const [key, times] of loginAttempts) {
+      if (times.every((time) => now - time >= LOGIN_WINDOW_MS)) loginAttempts.delete(key);
+    }
+  }
+  return null;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -80,6 +102,16 @@ export default {
 // ---------------- handlers ----------------
 
 async function handleLogin(request: Request, env: Env): Promise<Response> {
+  const retryAfter = checkLoginRateLimit(request);
+  if (retryAfter !== null) {
+    return Response.json(
+      { error: "Too many login attempts. Try again later." },
+      { status: 429, headers: { "Retry-After": String(retryAfter) } }
+    );
+  }
+  if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32) {
+    return Response.json({ error: "Authentication is not configured" }, { status: 503 });
+  }
   const body = (await request.json().catch(() => null)) as
     | { name?: unknown; phone?: unknown }
     | null;
@@ -108,6 +140,9 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
 
   let student: Student;
   if (existing) {
+    if (existing.name.trim().toLocaleLowerCase() !== name.toLocaleLowerCase()) {
+      return Response.json({ error: "Name and phone do not match an existing account" }, { status: 401 });
+    }
     if (existing.banned) {
       return Response.json(
         { error: "You have been blocked" },
