@@ -125,7 +125,7 @@ export async function createNote(
     return Response.json({ error: "course_id required" }, { status: 400 });
   }
   if (!r2Key) return Response.json({ error: "r2_key required" }, { status: 400 });
-  if (!r2Key.startsWith(`${student.id}/${courseId}/`) || r2Key.includes("..") || r2Key.includes("\\\\")) {
+  if (!r2Key.startsWith(`${student.id}/${courseId}/`) || r2Key.includes("..") || r2Key.includes(String.fromCharCode(92))) {
     return Response.json({ error: "Upload does not belong to this account and course" }, { status: 403 });
   }
   if (!title || title.length > 200) {
