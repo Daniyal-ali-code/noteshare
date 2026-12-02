@@ -32,6 +32,137 @@ function r2Endpoint(env: Env, key: string): string {
   return `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${env.R2_BUCKET_NAME}/${key}`;
 }
 
+interface UploadClaims {
+  student_id: number;
+  course_id: number;
+  key: string;
+  content_type: string;
+  expires_at: number;
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+}
+
+function fromBase64Url(value: string): Uint8Array {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+async function signUploadPayload(payload: string, secret: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
+  return Array.from(new Uint8Array(signature))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function createUploadToken(claims: UploadClaims, secret: string): Promise<string> {
+  const payload = toBase64Url(new TextEncoder().encode(JSON.stringify(claims)));
+  return `${payload}.${await signUploadPayload(payload, secret)}`;
+}
+
+async function verifyUploadToken(token: string, secret: string): Promise<UploadClaims | null> {
+  const [payload, signature, extra] = token.split(".");
+  if (!payload || !signature || extra !== undefined) return null;
+  const expected = await signUploadPayload(payload, secret);
+  if (signature.length !== expected.length) return null;
+  let difference = 0;
+  for (let i = 0; i < signature.length; i++) {
+    difference |= signature.charCodeAt(i) ^ expected.charCodeAt(i);
+  }
+  if (difference !== 0) return null;
+
+  try {
+    const claims = JSON.parse(new TextDecoder().decode(fromBase64Url(payload))) as UploadClaims;
+    if (
+      !Number.isInteger(claims.student_id) ||
+      !Number.isInteger(claims.course_id) ||
+      typeof claims.key !== "string" ||
+      typeof claims.content_type !== "string" ||
+      !Number.isInteger(claims.expires_at) ||
+      claims.expires_at <= Math.floor(Date.now() / 1000)
+    ) return null;
+    return claims;
+  } catch {
+    return null;
+  }
+}
+
+// PUT /api/notes/upload/:token — stream through the Worker so the byte limit
+// is enforced before an object reaches R2.
+export async function uploadFile(
+  request: Request,
+  env: Env,
+  token: string
+): Promise<Response> {
+  const auth = await requireStudent(request, env);
+  if ("response" in auth) return auth.response;
+  if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32) {
+    return Response.json({ error: "Upload signing is not configured" }, { status: 503 });
+  }
+
+  const claims = await verifyUploadToken(token, env.SESSION_SECRET);
+  if (!claims || claims.student_id !== auth.student.id) {
+    return Response.json({ error: "Invalid or expired upload token" }, { status: 403 });
+  }
+
+  const contentType = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (contentType !== claims.content_type) {
+    return Response.json({ error: "Content-Type does not match the upload request" }, { status: 415 });
+  }
+
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > LIMITS.MAX_NOTE_BYTES) {
+    return Response.json({ error: "File exceeds the 20 MB limit" }, { status: 413 });
+  }
+  if (!request.body) return Response.json({ error: "Missing file body" }, { status: 400 });
+
+  const existing = await env.noteshare_files.head(claims.key);
+  if (existing) return Response.json({ error: "This upload URL has already been used" }, { status: 409 });
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > LIMITS.MAX_NOTE_BYTES) {
+        await reader.cancel();
+        return Response.json({ error: "File exceeds the 20 MB limit" }, { status: 413 });
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (total === 0) return Response.json({ error: "Empty files are not allowed" }, { status: 400 });
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  await env.noteshare_files.put(claims.key, bytes, {
+    httpMetadata: { contentType: claims.content_type },
+  });
+  return Response.json({ ok: true, size: total }, { status: 201 });
+}
+
 // POST /api/notes/upload-url
 export async function createUploadUrl(
   request: Request,
@@ -82,15 +213,20 @@ export async function createUploadUrl(
   const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100);
   const r2Key = `${student.id}/${courseId}/${Date.now()}-${crypto.randomUUID()}-${safeName}`;
 
-  const client = r2Client(env);
-  const url = `${r2Endpoint(env, r2Key)}?X-Amz-Expires=300`;
-  const signed = await client.sign(
-    new Request(url, { method: "PUT", headers: { "Content-Type": contentType } }),
-    { aws: { signQuery: true } }
-  );
-
+  if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32) {
+    return Response.json({ error: "Upload signing is not configured" }, { status: 503 });
+  }
+  const claims: UploadClaims = {
+    student_id: student.id,
+    course_id: courseId,
+    key: r2Key,
+    content_type: contentType,
+    expires_at: Math.floor(Date.now() / 1000) + 300,
+  };
+  const token = await createUploadToken(claims, env.SESSION_SECRET);
   await logUpload(env, student.id, courseId, estimatedBytes);
-  return Response.json({ upload_url: signed.url, r2_key: r2Key });
+  const uploadUrl = new URL(`/api/notes/upload/${token}`, request.url).toString();
+  return Response.json({ upload_url: uploadUrl, r2_key: r2Key });
 }
 
 // POST /api/notes
@@ -160,24 +296,19 @@ export async function createNote(
     image: ["image/jpeg", "image/png", "image/webp"],
     text: ["text/plain"],
   };
-  const client = r2Client(env);
-  const objectUrl = r2Endpoint(env, r2Key);
-  const signedHead = await client.sign(new Request(objectUrl, { method: "HEAD" }));
-  const head = await fetch(signedHead);
-  if (!head.ok) {
+  const storedObject = await env.noteshare_files.head(r2Key);
+  if (!storedObject) {
     return Response.json({ error: "Uploaded object was not found" }, { status: 400 });
   }
 
-  const actualSize = Number(head.headers.get("content-length"));
-  const actualType = (head.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  const actualSize = storedObject.size;
+  const actualType = (storedObject.httpMetadata?.contentType || "").split(";")[0].trim().toLowerCase();
   if (!Number.isSafeInteger(actualSize) || actualSize <= 0 || actualSize > LIMITS.MAX_NOTE_BYTES) {
-    const signedDelete = await client.sign(new Request(objectUrl, { method: "DELETE" }));
-    await fetch(signedDelete);
+    await env.noteshare_files.delete(r2Key);
     return Response.json({ error: "Uploaded file exceeds the 20 MB limit" }, { status: 400 });
   }
   if (!expectedTypes[fileType].includes(actualType)) {
-    const signedDelete = await client.sign(new Request(objectUrl, { method: "DELETE" }));
-    await fetch(signedDelete);
+    await env.noteshare_files.delete(r2Key);
     return Response.json({ error: "Uploaded file content type does not match file_type" }, { status: 400 });
   }
 
