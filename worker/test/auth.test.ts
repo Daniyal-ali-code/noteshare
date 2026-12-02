@@ -23,7 +23,7 @@ describe("session cookie", () => {
   it("contains a signed expiry no more than seven days in the future", async () => {
     const before = Math.floor(Date.now() / 1000);
     const cookie = await buildSessionCookie(42, "test-session-secret-that-is-at-least-32-characters");
-    const match = cookie.match(/^session=(\\d+)\\.(\\d+)\\.([a-f0-9]{64});/);
+    const match = cookie.match(/^session=(\d+)\.(\d+)\.([a-f0-9]{64});/);
 
     expect(match).not.toBeNull();
     expect(Number(match?.[1])).toBe(42);
