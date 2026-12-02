@@ -180,7 +180,7 @@ export async function uploadFile(
     case "text/plain":
       try {
         const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-        contentMatches = !decoded.includes("\\0");
+        contentMatches = !decoded.includes(String.fromCharCode(0));
       } catch {
         contentMatches = false;
       }
