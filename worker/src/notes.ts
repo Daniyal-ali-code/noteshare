@@ -190,7 +190,7 @@ export async function createNote(
   }
 
   // The object store's HEAD response, not browser metadata, is authoritative.
-  const limit = await checkUploadLimits(env, student.id, courseId, actualSize);
+  const limit = await checkUploadLimits(env, student.id, courseId, actualSize, true);
   if (!limit.allowed) {
     const signedDelete = await client.sign(new Request(objectUrl, { method: "DELETE" }));
     await fetch(signedDelete);
