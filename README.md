@@ -13,7 +13,7 @@ A Progressive Web App (PWA) for a single university course batch. Students uploa
 ## Goals
 
 1. **$0/month, no credit card, forever.** Every component on a permanent free tier.
-2. **Zero-friction identity.** No email, SMS, OTP, or password. Identity = phone (key) + display name (label).
+2. **Low-friction identity for a course demo.** The current login uses a phone number and display name; it does not prove phone ownership.
 3. **Shared storage.** Every student sees every note.
 4. **Client-side heavy lifting.** Compression and OCR run in the browser.
 5. **One external API.** The free LLM (Gemini or Groq) is the only outside dependency, and it fails gracefully.
@@ -50,6 +50,22 @@ A Progressive Web App (PWA) for a single university course batch. Students uploa
 | Local D1 file | `worker/.wrangler/state/v3/d1/` (gitignored) |
 
 **Install quirk:** `npm create cloudflare@latest` failed with `Cannot read properties of null (reading 'edgesOut')`. Fix used: scaffold, then `cd worker && npm install --legacy-peer-deps`. Do not re-run the scaffolder.
+
+---
+
+## Authentication and upload security
+
+The Worker signs session cookies with HMAC-SHA256. Sessions expire after seven days, and the `SESSION_SECRET` must be configured as a Wrangler secret with at least 32 characters:
+
+```bash
+openssl rand -base64 48 | npx wrangler secret put SESSION_SECRET
+```
+
+Login attempts are throttled per Cloudflare client IP (10 attempts per 15 minutes per Worker isolate). This in-memory throttle is best-effort and is not a globally shared rate limiter.
+
+Note uploads are streamed through the Worker rather than sent directly to R2. Each upload URL is signed, expires after five minutes, is bound to the authenticated student and course, and can be used once. The Worker enforces a 20 MB maximum before writing the object to the `noteshare_files` R2 binding. The note-creation endpoint checks the stored object's actual size and content type instead of trusting browser-supplied size metadata.
+
+**Important authentication limitation:** phone number and display name are self-asserted. Matching both fields is not proof that the person owns the phone number. There is no OTP, password, or institutional identity provider in this project yet. Do not use this login flow to protect private or sensitive student data until a real verification method is added.
 
 ---
 
