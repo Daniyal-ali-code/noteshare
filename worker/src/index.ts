@@ -1,4 +1,4 @@
-import { createUploadUrl, createNote, getNote } from "./notes";
+import { createUploadUrl, createNote, getNote, uploadFile } from "./notes";
 import type { Student } from "./auth";
 import {
   normalizePhone,
@@ -80,6 +80,10 @@ export default {
       }
 
       // ---- Notes ----
+      const uploadMatch = path.match(/^\\/api\\/notes\\/upload\\/([^/]+)$/);
+      if (uploadMatch && method === "PUT") {
+        return await uploadFile(request, env, uploadMatch[1]);
+      }
       if (path === "/api/notes/upload-url" && method === "POST") {
         return await createUploadUrl(request, env);
       }
