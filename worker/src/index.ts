@@ -80,7 +80,7 @@ export default {
       }
 
       // ---- Notes ----
-      const uploadMatch = path.match(/^\\/api\\/notes\\/upload\\/([^/]+)$/);
+      const uploadMatch = path.match(/^\/api\/notes\/upload\/([^/]+)$/);
       if (uploadMatch && method === "PUT") {
         return await uploadFile(request, env, uploadMatch[1]);
       }
