@@ -59,7 +59,6 @@ web_modules/
 
 # TypeScript cache
 
-\*.tsbuildinfo
 
 # Optional npm cache directory
 
@@ -167,3 +166,6 @@ dist
 .wrangler/
 node_modules/
 .wrangler/
+
+# Generated Cloudflare type declarations (unused by this JavaScript Worker)
+worker-configuration.d.ts
