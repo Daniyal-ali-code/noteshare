@@ -99,4 +99,4 @@ Then say: "Continue from NOT DONE — /api/ask is next."
 - D1 LIKE pattern max 50 bytes — keyword extraction is MANDATORY in /api/ask.
 - TrOCR is ~120 MB and reads ONE line at a time — UI must crop or warn.
 - Test command is npx vitest --run.
-- wrangler types must be re-run after changing wrangler.jsonc or .dev.vars.
+- Worker source and tests are JavaScript; TypeScript declaration generation is not used.
