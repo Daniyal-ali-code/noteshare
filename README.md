@@ -69,6 +69,12 @@ Note uploads are streamed through the Worker rather than sent directly to R2. Ea
 
 ---
 
+## Worker language
+
+The Cloudflare Worker and its tests use JavaScript ES modules. Run the Worker tests with `npx vitest --run` from the `worker/` directory.
+
+---
+
 ## Repository layout
 
 `web/` (PWA frontend) does **not** exist yet — created in Phase 2.
