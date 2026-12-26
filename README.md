@@ -130,3 +130,17 @@ CREATE TABLE ask_log (
 );
 CREATE INDEX idx_ask_student_day ON ask_log(student_id, asked_at);
 CREATE INDEX idx_ask_ip_day ON ask_log(ip, asked_at);
+
+
+## Note discovery API
+
+Course note listings accept optional filters that can be combined:
+
+| Parameter | Example | Behavior |
+|---|---|---|
+| `week` | `?week=4` | Restricts results to week 0–99. |
+| `q` | `?q=operating%20systems` | Case-insensitive partial title search (maximum 100 characters). |
+| `file_type` | `?file_type=pdf` | Filters by `pdf`, `image`, or `text`. |
+
+Example: `GET /api/courses/2/notes?week=4&q=process&file_type=pdf`.
+Existing requests without filters keep the same array response. Invalid filter values return HTTP 400.
