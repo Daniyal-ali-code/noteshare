@@ -2,7 +2,7 @@ import { requireStudent } from "./auth";
 import { checkUploadLimits, logUpload, LIMITS } from "./limits";
 import { AwsClient } from "aws4fetch";
 
-function r2Client(env): AwsClient {
+function r2Client(env) {
   return new AwsClient({
     accessKeyId: env.R2_ACCESS_KEY_ID,
     secretAccessKey: env.R2_SECRET_ACCESS_KEY,
@@ -21,7 +21,7 @@ function toBase64Url(bytes) {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-function fromBase64Url(value): Uint8Array {
+function fromBase64Url(value) {
   const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
   return Uint8Array.from(binary, (character) => character.charCodeAt(0));
@@ -187,9 +187,7 @@ export async function createUploadUrl(
   if ("response" in auth) return auth.response;
   const student = auth.student;
 
-  const body = (await request.json().catch(() => null)) as
-    | { filename?: unknown; content_type?: unknown; course_id?: unknown; estimated_bytes?: unknown }
-    | null;
+  const body = await request.json().catch(() => null);
   if (!body) return Response.json({ error: "Invalid JSON" }, { status: 400 });
 
   const filename = typeof body.filename === "string" ? body.filename : "";

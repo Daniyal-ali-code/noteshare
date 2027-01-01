@@ -55,7 +55,7 @@ export function clearSessionCookie() {
 }
 
 function parseCookies(header) {
-  const out: Record<string, string> = {};
+  const out = {};
   if (!header) return out;
   for (const part of header.split(";")) {
     const idx = part.indexOf("=");
