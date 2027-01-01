@@ -12,7 +12,7 @@ import {
   listCourseNotes,
 } from "./courses";
 
-const loginAttempts = new Map<string, number[]>();
+const loginAttempts = new Map();
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_LIMIT = 10;
 
